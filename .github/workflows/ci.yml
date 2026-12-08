@@ -1,0 +1,23 @@
+name: Проверки блоков
+on:
+  pull_request:
+  push: { branches: [main] }
+  schedule: [{ cron: '17 1 * * *' }]   # ночной прогон — счётчик «3 ночи подряд зелёный»
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Проверки каждого блока, у которого есть package.json
+        run: |
+          set -e; found=0
+          for d in blocks/*/; do
+            [ -f "$d/package.json" ] || continue; found=1
+            echo "::group::$d"; (cd "$d" && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium && npm test); echo "::endgroup::"
+          done
+          [ $found = 1 ] || echo "::notice::Пока нет блоков с проверками"
