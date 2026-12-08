@@ -1,0 +1,134 @@
+// Weather block – core logic (ES module, no external deps)
+// Implements API described in blocks/weather/BLOCK.md
+
+// Default configuration
+export const DEFAULT_RULES = {
+  FIRE_GUST: 40,
+  HOT_T: 30,
+  DRY_RH: 25,
+  RAIN_NOW_MM: 0.1,
+  RAIN_MM: 0.2,
+  RAIN_H: 3,
+  COLD_T: 8,
+};
+export const DEFAULT_POLL_MS = 10 * 60 * 1000; // 10 min
+export const DEFAULT_STORAGE_KEY = 'blk-wx';
+
+// Helper: number safe
+const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+// Build Open-Meteo URL
+export function wxUrl(base, pts) {
+  const lat = pts.map(p => p.lat).join(',');
+  const lon = pts.map(p => p.lon).join(',');
+  const vars = 'temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,is_day';
+  return `${base}/v1/forecast?latitude=${lat}&longitude=${lon}` +
+    `&current=${vars}&hourly=${vars},precipitation_probability&forecast_hours=13&timezone=Asia%2FJerusalem&timeformat=unixtime&wind_speed_unit=kmh`;
+}
+
+// Parse response – returns array of points {id, cur, hours}
+export function parseWx(j, pts) {
+  const arr = Array.isArray(j) ? j : [j];
+  return arr.map((o, i) => {
+    const c = o?.current || {};
+    const h = o?.hourly || {};
+    const tt = Array.isArray(h.time) ? h.time : [];
+    const rec = (src, k) => ({
+      at: (k == null ? +src.time : +tt[k]) * 1000,
+      t: num(k == null ? src.temperature_2m : h.temperature_2m?.[k]),
+      rh: num(k == null ? src.relative_humidity_2m : h.relative_humidity_2m?.[k]),
+      pr: num(k == null ? src.precipitation : h.precipitation?.[k]) ?? 0,
+      pp: k == null ? null : num(h.precipitation_probability?.[k]),
+      ws: num(k == null ? src.wind_speed_10m : h.wind_speed_10m?.[k]),
+      wd: num(k == null ? src.wind_direction_10m : h.wind_direction_10m?.[k]),
+      wg: num(k == null ? src.wind_gusts_10m : h.wind_gusts_10m?.[k]),
+      day: (k == null ? src.is_day : h.is_day?.[k]) === 0 ? 0 : 1,
+    });
+    return {
+      id: pts[i]?.id ?? i,
+      cur: c.time ? rec(c) : null,
+      hours: tt.map((_, k) => rec(null, k)).filter(x => x.at > 0),
+    };
+  }).filter(p => p.cur || p.hours.length);
+}
+
+// Determine "now" value for a point
+export const WX_OLD_MS = 60 * 60 * 1000; // 1 hour
+export function nowOf(p, now = Date.now()) {
+  if (!p) return null;
+  if (p.cur && now - p.cur.at <= WX_OLD_MS) return { ...p.cur, fc: false };
+  const h = p.hours.filter(x => x.at <= now + 30 * 60 * 1000).pop() || null;
+  if (h && now - h.at <= WX_OLD_MS) return { ...h, fc: true };
+  return p.cur ? { ...p.cur, fc: false, old: true } : h ? { ...h, fc: true, old: true } : null;
+}
+
+// Helper: ahead window
+const ahead = (p, now, hrs) => p.hours.filter(x => x.at > now - 30 * 60 * 1000 && x.at <= now + hrs * 3600 * 1000);
+
+// Warnings per point
+export function wxWarnings(p, now = Date.now(), R = DEFAULT_RULES) {
+  const n = nowOf(p, now);
+  const out = [];
+  if (!n) return out;
+  const next3 = ahead(p, now, R.RAIN_H);
+  const next12 = ahead(p, now, 12);
+  const gMax = Math.max(n.wg ?? 0, ...next3.map(x => x.wg ?? 0));
+  const hot = (n.t ?? -99) >= R.HOT_T && (n.rh ?? 100) <= R.DRY_RH;
+  if ((n.wg ?? 0) >= R.FIRE_GUST) out.push({ k: 'fire', why: `משבים ${n.wg} קמ״ש עכשיו` });
+  else if (gMax >= R.FIRE_GUST) {
+    const h = next3.find(x => (x.wg ?? 0) >= R.FIRE_GUST);
+    out.push({ k: 'fire', why: `משבים עד ${gMax} קמ״ש${h ? ` בשעה ${new Date(h.at).toLocaleTimeString('he-IL')}` : ''}` });
+  } else if (hot) {
+    out.push({ k: 'fire', why: `חם ויבש: ${n.t}°, לחות ${n.rh}%` });
+  }
+  const rainNow = (n.pr ?? 0) >= R.RAIN_NOW_MM;
+  const rh = next3.find(x => x.at > now && (x.pr ?? 0) >= R.RAIN_MM);
+  if (rainNow) out.push({ k: 'rain', why: `יורד עכשיו: ${n.pr} מ״מ בשעה` });
+  else if (rh) out.push({ k: 'rain', why: `צפוי בשעה ${new Date(rh.at).toLocaleTimeString('he-IL')}: ${rh.pr} מ״מ${rh.pp != null ? ` (${rh.pp}%)` : ''}` });
+  const night = [...(n.day === 0 ? [n] : []), ...next12.filter(x => x.day === 0)].filter(x => x.t != null);
+  if (night.length) {
+    const m = night.reduce((a, b) => (b.t < a.t ? b : a));
+    if (m.t <= R.COLD_T) out.push({ k: 'cold', why: `עד ${m.t}° בלילה${m.at > now ? ` (${new Date(m.at).toLocaleTimeString('he-IL')})` : ''}` });
+  }
+  return out;
+}
+
+// Wind direction helpers – 8 sectors
+export const SIDE_ADJ = ['צפונית', 'צפון־מזרחית', 'מזרחית', 'דרום־מזרחית', 'דרומית', 'דרום־מערבית', 'מערבית', 'צפון־מערבית'];
+export const SIDE_TO = ['צפונה', 'צפון־מזרחה', 'מזרחה', 'דרום־מזרחה', 'דרומה', 'דרום־מערבה', 'מערבה', 'צפון־מערבה'];
+export const sect8 = deg => Math.round(((deg % 360) + 360) % 360 / 45) % 8;
+export function windWord(wd) { return SIDE_ADJ[sect8(wd ?? 0)]; }
+export function toWord(wd) { return SIDE_TO[sect8(((wd ?? 0) + 180) % 360)]; }
+
+// Rain text for line
+function rainText(n) {
+  return (n?.pr ?? 0) >= DEFAULT_RULES.RAIN_NOW_MM ? `גשם ${n.pr} מ״מ` : 'בלי גשם';
+}
+
+// Main line string
+export function wxLine(n) {
+  if (!n) return '';
+  return `רוח ${windWord(n.wd)} ${n.ws ?? 0} קמ״ש · משבים ${n.wg ?? 0} · ${n.t ?? 0}° · ${rainText(n)}`;
+}
+
+// Minimal initWeather – fetches data and stores in localStorage, dispatches event "blk-wx"
+export async function initWeather(el, config = {}, dataFetcher = null) {
+  const base = config.base || 'https://api.open-meteo.com';
+  const points = config.points || [];
+  const storageKey = config.storageKey || DEFAULT_STORAGE_KEY;
+  const fetchFn = dataFetcher || (url => fetch(url).then(r => r.json()));
+  const url = wxUrl(base, points);
+  const raw = await fetchFn(url);
+  const parsed = parseWx(raw, points);
+  const nowVals = parsed.map(p => nowOf(p));
+  // store raw for later
+  try { localStorage.setItem(storageKey, JSON.stringify({ raw, now: Date.now() })); } catch {}
+  const event = new CustomEvent('blk-wx', { detail: { now: nowVals, warnings: parsed.map(p => wxWarnings(p)) } });
+  el.dispatchEvent(event);
+  return {
+    now() { return nowVals; },
+    warnings() { return parsed.map(p => wxWarnings(p)); },
+    async refresh() { return await initWeather(el, config, dataFetcher); },
+    destroy() { /* no timers in this minimal version */ },
+  };
+}

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>דמו: תחזית מזג אוויר</title>
+  <link rel="stylesheet" href="../src/weather.css" />
+</head>
+<body>
+  <h1>דמו: תחזית מזג אוויר</h1>
+  <div id="weather"></div>
+  <button id="fire">דמו: אש</button>
+  <button id="rain">דמו: גשם</button>
+  <button id="cold">דמו: קור</button>
+  <button id="calm">דמו: בלי אזהרות</button>
+
+  <script type="module">
+    import { initWeather, wxLine } from "../src/weather.js";
+
+    const el = document.getElementById('weather');
+    const points = [
+      { id: 0, he: 'חיפה', lon: 34.989, lat: 32.794 },
+      { id: 1, he: 'תל אביב', lon: 34.78, lat: 32.08 },
+    ];
+    const config = { points };
+
+    async function loadFixture(name) {
+      const resp = await fetch(`../test/fixtures/${name}.json`);
+      const json = await resp.json();
+      // custom dataFetcher returns the fixture directly
+      const dataFetcher = () => Promise.resolve(json);
+      const api = await initWeather(el, config, dataFetcher);
+      // simple display of first point line
+      const now = api.now()[0];
+      el.textContent = wxLine(now);
+    }
+
+    document.getElementById('fire').addEventListener('click', () => loadFixture('fire'));
+    document.getElementById('rain').addEventListener('click', () => loadFixture('rain'));
+    document.getElementById('cold').addEventListener('click', () => loadFixture('cold'));
+    document.getElementById('calm').addEventListener('click', () => loadFixture('calm'));
+  </script>
+</body>
+</html>
