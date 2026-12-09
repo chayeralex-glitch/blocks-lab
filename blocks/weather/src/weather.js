@@ -173,6 +173,31 @@ export function compassSvg(wd, { size = 72, fire = false } = {}) {
     arrow + bang + `</svg>`;
 }
 
+// Dialog body: compass, wind/to lines, 12-hour table, other points, footer warning
+export function dialogHtml(parsed, now = Date.now(), T = TEXT) {
+  const p = parsed?.[0];
+  if (!p) return `<div class="blk-wx-dlg-body"></div>`;
+  const n = nowOf(p, now);
+  const warnings = wxWarnings(p, now);
+  const fire = warnings.some(w => w.k === 'fire');
+  const head = `<tr><th>${esc(T.hour)}</th><th>${esc(T.wind)}</th><th>${esc(T.gusts)}</th><th>${esc(T.rain)}</th><th>${esc(T.deg)}</th></tr>`;
+  const rows = p.hours.slice(0, 12).map(h => {
+    const time = new Date(h.at).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+    return `<tr><td>${esc(time)}</td><td>${esc(h.ws ?? 0)}</td><td>${esc(h.wg ?? 0)}</td><td>${esc(h.pr ?? 0)}</td><td>${esc(h.t ?? 0)}</td></tr>`;
+  }).join('');
+  const others = parsed.slice(1).map(q => esc(wxLine(nowOf(q, now), T))).join('<br>');
+  const pts = others ? `<p class="blk-wx-pts">${esc(T.pointsNow)}<br>${others}</p>` : '';
+  const foot = warnings.length ? esc(warnings[0].why) : esc(T.noWarnings);
+  return `<div class="blk-wx-dlg-body">` +
+    compassSvg(n?.wd, { size: 72, fire }) +
+    `<p class="blk-wx-wind">${esc(`${T.wind} ${windWord(n?.wd)} · ${n?.ws} ${T.kmh}`)}</p>` +
+    `<p class="blk-wx-to">${esc(`${T.arrowTo}: ${toWord(n?.wd)}`)}</p>` +
+    `<table class="blk-wx-hours">${head}${rows}</table>` +
+    pts +
+    `<p class="blk-wx-foot">${foot}</p>` +
+    `</div>`;
+}
+
 // Minimal initWeather – fetches data and stores in localStorage, dispatches event "blk-wx"
 export async function initWeather(el, config = {}, dataFetcher = null) {
   const base = config.base || 'https://api.open-meteo.com';
