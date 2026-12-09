@@ -209,6 +209,22 @@ export async function initWeather(el, config = {}, dataFetcher = null) {
   const parsed = parseWx(raw, points);
   const nowVals = parsed.map(p => nowOf(p));
   if ('innerHTML' in el) el.innerHTML = lineHtml(nowVals[0], wxWarnings(parsed[0]), texts(config));
+  // Окно с подробностями: диалог создаём после записи строки, один раз
+  if (typeof el.querySelector === 'function') {
+    const line = el.querySelector('.blk-wx-line');
+    let dlg = el.querySelector('.blk-wx-dlg');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.className = 'blk-wx-dlg';
+      dlg.innerHTML = `<button type="button" class="blk-wx-x" aria-label="סגור">✕</button>` + dialogHtml(parsed);
+      el.appendChild(dlg);
+      const x = dlg.querySelector('.blk-wx-x');
+      if (x && typeof x.addEventListener === 'function') x.addEventListener('click', () => dlg.close());
+    }
+    if (line && typeof line.addEventListener === 'function') {
+      line.addEventListener('click', () => dlg.showModal());
+    }
+  }
   // store raw for later
   try { localStorage.setItem(storageKey, JSON.stringify({ raw, now: Date.now() })); } catch {}
   const event = new CustomEvent('blk-wx', { detail: { now: nowVals, warnings: parsed.map(p => wxWarnings(p)) } });
