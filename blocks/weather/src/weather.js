@@ -135,6 +135,22 @@ export function wxLine(n, T = TEXT) {
   return `${T.wind} ${windWord(n.wd)} ${n.ws ?? 0} ${T.kmh} · ${T.gusts} ${n.wg ?? 0} · ${n.t ?? 0}${T.deg} · ${rainText(n, T)}`;
 }
 
+// Escape HTML special characters
+export function esc(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// HTML line button with warning tags
+export function lineHtml(n, warnings = [], T = TEXT) {
+  if (!n) return `<button type="button" class="blk-wx-line" disabled>${esc(T.noData)}</button>`;
+  const tags = warnings.map(w => `<span class="blk-wx-tag blk-wx-tag-${esc(w.k)}">${esc(w.why)}</span>`).join('');
+  return `<button type="button" class="blk-wx-line"><span class="blk-wx-txt">${esc(wxLine(n, T))}</span>${tags}</button>`;
+}
+
 // Compass: rose (צ top, מ right, ד bottom, מע left) + arrow "where wind goes" = wd + 180°
 // fire: true — arrow and frame turn red and show "!" (fire-spread danger)
 export function compassSvg(wd, { size = 72, fire = false } = {}) {
@@ -167,6 +183,7 @@ export async function initWeather(el, config = {}, dataFetcher = null) {
   const raw = await fetchFn(url);
   const parsed = parseWx(raw, points);
   const nowVals = parsed.map(p => nowOf(p));
+  if ('innerHTML' in el) el.innerHTML = lineHtml(nowVals[0], wxWarnings(parsed[0]), texts(config));
   // store raw for later
   try { localStorage.setItem(storageKey, JSON.stringify({ raw, now: Date.now() })); } catch {}
   const event = new CustomEvent('blk-wx', { detail: { now: nowVals, warnings: parsed.map(p => wxWarnings(p)) } });
