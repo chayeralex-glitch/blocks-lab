@@ -14,6 +14,30 @@ export const DEFAULT_RULES = {
 export const DEFAULT_POLL_MS = 10 * 60 * 1000; // 10 min
 export const DEFAULT_STORAGE_KEY = 'blk-wx';
 
+// All interface words (Hebrew) in one place; config.text overrides via texts()
+export const TEXT = {
+  wind: 'רוח',
+  gusts: 'משבים',
+  kmh: 'קמ״ש',
+  noRain: 'בלי גשם',
+  rain: 'גשם',
+  mm: 'מ״מ',
+  deg: '°',
+  arrowTo: 'החץ — לאן ינועו עשן ואש',
+  pointsNow: 'בנקודות — עכשיו',
+  noWarnings: '✓ אין אזהרות',
+  noWarningNow: '⚠ אין אזהרה כרגע',
+  updatedBefore: 'עודכן לפני',
+  min: 'דק׳',
+  noData: '🌬️ אין נתוני מזג אוויר',
+  hour: 'שעה',
+};
+
+// Merge default words with config.text (project may replace any word)
+export function texts(config) {
+  return { ...TEXT, ...(config?.text || {}) };
+}
+
 // Helper: number safe
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
@@ -101,14 +125,36 @@ export function windWord(wd) { return SIDE_ADJ[sect8(wd ?? 0)]; }
 export function toWord(wd) { return SIDE_TO[sect8(((wd ?? 0) + 180) % 360)]; }
 
 // Rain text for line
-function rainText(n) {
-  return (n?.pr ?? 0) >= DEFAULT_RULES.RAIN_NOW_MM ? `גשם ${n.pr} מ״מ` : 'בלי גשם';
+function rainText(n, T = TEXT) {
+  return (n?.pr ?? 0) >= DEFAULT_RULES.RAIN_NOW_MM ? `${T.rain} ${n.pr} ${T.mm}` : T.noRain;
 }
 
 // Main line string
-export function wxLine(n) {
+export function wxLine(n, T = TEXT) {
   if (!n) return '';
-  return `רוח ${windWord(n.wd)} ${n.ws ?? 0} קמ״ש · משבים ${n.wg ?? 0} · ${n.t ?? 0}° · ${rainText(n)}`;
+  return `${T.wind} ${windWord(n.wd)} ${n.ws ?? 0} ${T.kmh} · ${T.gusts} ${n.wg ?? 0} · ${n.t ?? 0}${T.deg} · ${rainText(n, T)}`;
+}
+
+// Compass: rose (צ top, מ right, ד bottom, מע left) + arrow "where wind goes" = wd + 180°
+// fire: true — arrow and frame turn red and show "!" (fire-spread danger)
+export function compassSvg(wd, { size = 72, fire = false } = {}) {
+  const has = wd != null;
+  const to = has ? Math.round((((wd ?? 0) + 180) % 360 + 360) % 360) : 0;
+  const col = fire ? '#b91c1c' : 'currentColor';
+  const frame = fire ? 3 : 2;
+  const arrow = has
+    ? `<g transform="rotate(${to} 36 36)" stroke="${col}" fill="${col}">` +
+      `<line x1="36" y1="56" x2="36" y2="22" stroke-width="3.5" stroke-linecap="round"/>` +
+      `<path d="M29 28 36 18l7 10Z" stroke="none"/></g>`
+    : '';
+  const bang = fire ? `<text x="58" y="18" text-anchor="middle" font-size="18" font-weight="700" fill="#b91c1c">!</text>` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 72 72" class="blk-wx-compass" aria-hidden="true">` +
+    `<circle cx="36" cy="36" r="32" fill="none" stroke="${col}" stroke-width="${frame}"/>` +
+    `<text x="36" y="15" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">צ</text>` +
+    `<text x="66" y="40" text-anchor="middle" font-size="12" fill="currentColor">מ</text>` +
+    `<text x="36" y="66" text-anchor="middle" font-size="12" fill="currentColor">ד</text>` +
+    `<text x="9" y="40" text-anchor="middle" font-size="12" fill="currentColor">מע</text>` +
+    arrow + bang + `</svg>`;
 }
 
 // Minimal initWeather – fetches data and stores in localStorage, dispatches event "blk-wx"
