@@ -2,3 +2,95 @@
   direction: rtl;
   font-variant-numeric: tabular-nums;
 }
+
+.blk-wx-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.blk-wx-line .blk-wx-txt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.blk-wx-tag {
+  max-width: 100%;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 0.8em;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: #eee;
+  color: #111;
+}
+
+.blk-wx-tag-fire {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.blk-wx-tag-rain {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.blk-wx-tag-cold {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.blk-wx-dlg {
+  max-width: 100%;
+  max-height: 100%;
+  box-sizing: border-box;
+}
+
+.blk-wx-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #eee;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.blk-wx-hours {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.blk-wx-hours th,
+.blk-wx-hours td {
+  padding: 2px 4px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 600px) {
+  .blk-wx-dlg {
+    width: 100vw;
+    height: 100vh;
+    max-width: 100vw;
+    max-height: 100vh;
+    margin: 0;
+    padding: 16px;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+    overflow: auto;
+  }
+}
