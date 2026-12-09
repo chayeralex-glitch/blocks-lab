@@ -151,6 +151,11 @@ export function lineHtml(n, warnings = [], T = TEXT) {
   return `<button type="button" class="blk-wx-line"><span class="blk-wx-txt">${esc(wxLine(n, T))}</span>${tags}</button>`;
 }
 
+// Кэш устарел: «обновлено N минут назад»
+export function oldHtml(minutes, T = TEXT) {
+  return `<span class="blk-wx-old">${esc(T.updatedBefore)} ${esc(minutes)} ${esc(T.min)}</span>`;
+}
+
 // Compass: rose (צ top, מ right, ד bottom, מע left) + arrow "where wind goes" = wd + 180°
 // fire: true — arrow and frame turn red and show "!" (fire-spread danger)
 export function compassSvg(wd, { size = 72, fire = false } = {}) {
@@ -203,12 +208,48 @@ export async function initWeather(el, config = {}, dataFetcher = null) {
   const base = config.base || 'https://api.open-meteo.com';
   const points = config.points || [];
   const storageKey = config.storageKey || DEFAULT_STORAGE_KEY;
-  const fetchFn = dataFetcher || (url => fetch(url).then(r => r.json()));
+  const T = texts(config);
+  const fetchFn = dataFetcher || ((url, opts) => fetch(url, opts).then(r => r.json()));
   const url = wxUrl(base, points);
-  const raw = await fetchFn(url);
+  let raw;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      raw = await fetchFn(url, { signal: ctrl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Ошибка или тайм-аут: показываем сохранённое, если есть
+    let cached = null;
+    try {
+      const s = localStorage.getItem(storageKey);
+      if (s) cached = JSON.parse(s);
+    } catch {}
+    if (cached && cached.raw) {
+      const parsed = parseWx(cached.raw, points);
+      const nowVals = parsed.map(p => nowOf(p));
+      const minutes = Math.round((Date.now() - cached.now) / 60000);
+      if ('innerHTML' in el) el.innerHTML = lineHtml(nowVals[0], wxWarnings(parsed[0]), T) + oldHtml(minutes, T);
+      return {
+        now() { return nowVals; },
+        warnings() { return parsed.map(p => wxWarnings(p)); },
+        async refresh() { return await initWeather(el, config, dataFetcher); },
+        destroy() { /* no timers in this minimal version */ },
+      };
+    }
+    if ('innerHTML' in el) el.innerHTML = lineHtml(null, [], T);
+    return {
+      now() { return []; },
+      warnings() { return []; },
+      async refresh() { return await initWeather(el, config, dataFetcher); },
+      destroy() { /* no timers in this minimal version */ },
+    };
+  }
   const parsed = parseWx(raw, points);
   const nowVals = parsed.map(p => nowOf(p));
-  if ('innerHTML' in el) el.innerHTML = lineHtml(nowVals[0], wxWarnings(parsed[0]), texts(config));
+  if ('innerHTML' in el) el.innerHTML = lineHtml(nowVals[0], wxWarnings(parsed[0]), T);
   // Окно с подробностями: диалог создаём после записи строки, один раз
   if (typeof el.querySelector === 'function') {
     const line = el.querySelector('.blk-wx-line');
