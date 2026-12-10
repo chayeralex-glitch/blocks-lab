@@ -209,71 +209,90 @@ export async function initWeather(el, config = {}, dataFetcher = null) {
   const points = config.points || [];
   const storageKey = config.storageKey || DEFAULT_STORAGE_KEY;
   const T = texts(config);
+  const pollMs = config.pollMs ?? DEFAULT_POLL_MS;
   const fetchFn = dataFetcher || ((url, opts) => fetch(url, opts).then(r => r.json()));
   const url = wxUrl(base, points);
-  let raw;
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
+  let nowVals = [];
+  let parsedAll = [];
+
+  // Одна загрузка: первая и все последующие идут этим же путём
+  async function load() {
+    let raw;
     try {
-      raw = await fetchFn(url, { signal: ctrl.signal });
-    } finally {
-      clearTimeout(timer);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      try {
+        raw = await fetchFn(url, { signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Ошибка или тайм-аут: показываем сохранённое, если есть
+      let cached = null;
+      try {
+        const s = localStorage.getItem(storageKey);
+        if (s) cached = JSON.parse(s);
+      } catch {}
+      if (cached && cached.raw) {
+        const parsed = parseWx(cached.raw, points);
+        nowVals = parsed.map(p => nowOf(p));
+        parsedAll = parsed;
+        const minutes = Math.round((Date.now() - cached.now) / 60000);
+        if ('innerHTML' in el) el.innerHTML = lineHtml(nowVals[0], wxWarnings(parsed[0]), T) + oldHtml(minutes, T);
+        return;
+      }
+      nowVals = [];
+      parsedAll = [];
+      if ('innerHTML' in el) el.innerHTML = lineHtml(null, [], T);
+      return;
     }
-  } catch {
-    // Ошибка или тайм-аут: показываем сохранённое, если есть
-    let cached = null;
-    try {
-      const s = localStorage.getItem(storageKey);
-      if (s) cached = JSON.parse(s);
-    } catch {}
-    if (cached && cached.raw) {
-      const parsed = parseWx(cached.raw, points);
-      const nowVals = parsed.map(p => nowOf(p));
-      const minutes = Math.round((Date.now() - cached.now) / 60000);
-      if ('innerHTML' in el) el.innerHTML = lineHtml(nowVals[0], wxWarnings(parsed[0]), T) + oldHtml(minutes, T);
-      return {
-        now() { return nowVals; },
-        warnings() { return parsed.map(p => wxWarnings(p)); },
-        async refresh() { return await initWeather(el, config, dataFetcher); },
-        destroy() { /* no timers in this minimal version */ },
-      };
+    const parsed = parseWx(raw, points);
+    nowVals = parsed.map(p => nowOf(p));
+    parsedAll = parsed;
+    if ('innerHTML' in el) el.innerHTML = lineHtml(nowVals[0], wxWarnings(parsed[0]), T);
+    // Окно с подробностями: диалог создаём после записи строки, один раз
+    if (typeof el.querySelector === 'function') {
+      const line = el.querySelector('.blk-wx-line');
+      let dlg = el.querySelector('.blk-wx-dlg');
+      if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.className = 'blk-wx-dlg';
+        dlg.innerHTML = `<button type="button" class="blk-wx-x" aria-label="סגור">✕</button>` + dialogHtml(parsed);
+        el.appendChild(dlg);
+        const x = dlg.querySelector('.blk-wx-x');
+        if (x && typeof x.addEventListener === 'function') x.addEventListener('click', () => dlg.close());
+      }
+      if (line && typeof line.addEventListener === 'function') {
+        line.addEventListener('click', () => dlg.showModal());
+      }
     }
-    if ('innerHTML' in el) el.innerHTML = lineHtml(null, [], T);
-    return {
-      now() { return []; },
-      warnings() { return []; },
-      async refresh() { return await initWeather(el, config, dataFetcher); },
-      destroy() { /* no timers in this minimal version */ },
-    };
+    // store raw for later
+    try { localStorage.setItem(storageKey, JSON.stringify({ raw, now: Date.now() })); } catch {}
+    const event = new CustomEvent('blk-wx', { detail: { now: nowVals, warnings: parsed.map(p => wxWarnings(p)) } });
+    el.dispatchEvent(event);
   }
-  const parsed = parseWx(raw, points);
-  const nowVals = parsed.map(p => nowOf(p));
-  if ('innerHTML' in el) el.innerHTML = lineHtml(nowVals[0], wxWarnings(parsed[0]), T);
-  // Окно с подробностями: диалог создаём после записи строки, один раз
-  if (typeof el.querySelector === 'function') {
-    const line = el.querySelector('.blk-wx-line');
-    let dlg = el.querySelector('.blk-wx-dlg');
-    if (!dlg) {
-      dlg = document.createElement('dialog');
-      dlg.className = 'blk-wx-dlg';
-      dlg.innerHTML = `<button type="button" class="blk-wx-x" aria-label="סגור">✕</button>` + dialogHtml(parsed);
-      el.appendChild(dlg);
-      const x = dlg.querySelector('.blk-wx-x');
-      if (x && typeof x.addEventListener === 'function') x.addEventListener('click', () => dlg.close());
-    }
-    if (line && typeof line.addEventListener === 'function') {
-      line.addEventListener('click', () => dlg.showModal());
-    }
+
+  await load();
+
+  let pollId = null;
+  if (typeof setInterval === 'function') {
+    pollId = setInterval(() => {
+      if (globalThis.document?.hidden) return; // вкладка скрыта — пропускаем раз
+      load();
+    }, pollMs);
+    if (pollId && typeof pollId.unref === 'function') pollId.unref();
   }
-  // store raw for later
-  try { localStorage.setItem(storageKey, JSON.stringify({ raw, now: Date.now() })); } catch {}
-  const event = new CustomEvent('blk-wx', { detail: { now: nowVals, warnings: parsed.map(p => wxWarnings(p)) } });
-  el.dispatchEvent(event);
+  const onOnline = () => { load(); };
+  if (typeof globalThis.addEventListener === 'function') globalThis.addEventListener('online', onOnline);
+
   return {
     now() { return nowVals; },
-    warnings() { return parsed.map(p => wxWarnings(p)); },
+    warnings() { return parsedAll.map(p => wxWarnings(p)); },
     async refresh() { return await initWeather(el, config, dataFetcher); },
-    destroy() { /* no timers in this minimal version */ },
+    destroy() {
+      if (pollId != null && typeof clearInterval === 'function') clearInterval(pollId);
+      if (typeof globalThis.removeEventListener === 'function') globalThis.removeEventListener('online', onOnline);
+      el.innerHTML = '';
+    },
   };
 }
